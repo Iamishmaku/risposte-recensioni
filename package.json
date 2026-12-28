@@ -1,0 +1,22 @@
+{
+  "name": "risposte-recensioni",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Risposte alle recensioni Google da un archivio di frasi predefinite, senza intelligenza artificiale",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "demo": "DEMO=1 APP_PASSWORD=demo-demo-demo SESSION_SECRET=solo-per-la-demo-non-usare-online-1234 node server.js",
+    "test": "node --test test/risposte.test.js"
+  },
+  "engines": {
+    "node": ">=22.9"
+  },
+  "dependencies": {
+    "eld": "2.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}
