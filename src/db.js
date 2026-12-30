@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { ARCHIVIO } from './frasi.js';
+import { ARCHIVIO, REVISIONE, SOSTITUITE } from './frasi.js';
 
 // Schema separato da "public": l'API pubblica di Supabase non lo espone. La RLS senza regole è una seconda barriera.
 const SCHEMA = [
@@ -65,13 +65,33 @@ export function connetti(stringa, ca) {
   });
 }
 
-/** Al primo avvio crea le tabelle e carica l'archivio di frasi; poi non tocca più nulla. */
+const righeArchivio = () => Object.entries(ARCHIVIO).flatMap(([lingua, tipi]) => Object.entries(tipi).flatMap(([tipo, toni]) =>
+  Object.entries(toni).flatMap(([tono, testi]) => testi.map((testo, i) => [`${lingua}-${tipo}-${tono}-${i + 1}`, lingua, tipo, tono, testo]))));
+
+/** Porta nel database le frasi riscritte dopo l'installazione, senza toccare quelle modificate a mano. */
+async function aggiorna(db) {
+  if ((await leggi(db, 'revisione_frasi')) === REVISIONE) return;
+  const nuove = new Map(righeArchivio().map(([id, , , , testo]) => [id, testo]));
+  await db.batch([
+    ...Object.entries(SOSTITUITE).flatMap(([id, vecchia]) => [
+      { sql: 'UPDATE risposte.frasi SET testo=? WHERE id=? AND testo=?', args: [nuove.get(id), id, vecchia] },
+      { sql: `UPDATE risposte.recensioni SET risposta=? WHERE risposta=? AND stato IN ('da_approvare','in_coda')`, args: [nuove.get(id), vecchia] },
+    ]),
+    scrivi('revisione_frasi', REVISIONE),
+  ]);
+}
+
+/** Al primo avvio crea le tabelle e carica l'archivio di frasi; poi applica solo le revisioni dell'archivio. */
 export async function prepara(db) {
   // Non to_regclass: può leggere una cache superata subito dopo l'attesa del blocco.
   const pronto = async (execute) => (await execute(`SELECT 1 FROM pg_catalog.pg_tables WHERE schemaname='risposte' AND tablename='recensioni'`)).rows.length > 0;
-  if (await pronto(db.execute)) return db;
-  const righe = Object.entries(ARCHIVIO).flatMap(([lingua, tipi]) => Object.entries(tipi).flatMap(([tipo, toni]) =>
-    Object.entries(toni).flatMap(([tono, testi]) => testi.map((testo, i) => [`${lingua}-${tipo}-${tono}-${i + 1}`, lingua, tipo, tono, testo]))));
+  if (!(await pronto(db.execute))) await crea(db, pronto);
+  await aggiorna(db);
+  return db;
+}
+
+async function crea(db, pronto) {
+  const righe = righeArchivio();
   await db.transazione(async (execute) => {
     await execute('SELECT pg_advisory_xact_lock(727401)'); // un solo avvio alla volta
     if (await pronto(execute)) return;
@@ -81,7 +101,6 @@ export async function prepara(db) {
       args: righe.flat(),
     });
   });
-  return db;
 }
 
 export async function leggi(db, chiave) {

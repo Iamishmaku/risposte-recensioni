@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ARCHIVIO, LINGUE } from '../src/frasi.js';
+import { ARCHIVIO, LINGUE, SOSTITUITE } from '../src/frasi.js';
+import { prepara } from '../src/db.js';
 import { riconosciLingua, testoOriginale } from '../src/lingua.js';
 import { dbLocale } from './pglite.js';
 import { impostaAuto, impostaSede, nuovaProposta, pubblica, scegliFrase, sincronizza } from '../src/motore.js';
@@ -186,4 +187,28 @@ test('il token di Google è cifrato', () => {
   assert.ok(!c.includes('token'));
   assert.equal(decifra('segreto', c), 'token');
   assert.throws(() => decifra('altro', c));
+});
+
+test('nessuna frase invita a contattare o parla di un team', () => {
+  const vietate = /contatt|contact|kontakt|contactar|contacter|team|équipe|equipo|zespoł|týmu|tímu|personal|staff|personale|personnel|personeel|get in touch|de vive voix|en persona|di persona|persönlich/i;
+  for (const testo of Object.values(ARCHIVIO).flatMap((t) => Object.values(t).flatMap((x) => Object.values(x).flat())))
+    assert.doesNotMatch(testo, vietate);
+});
+
+test('aggiorna le frasi già nel database, senza toccare quelle modificate a mano', async () => {
+  const { db, google, riga } = await scena([rec(1, 1)]);
+  await sincronizza(db, google);
+  const [[a, vecchiaA], [b]] = Object.entries(SOSTITUITE);
+  const testo = async (id) => (await db.execute({ sql: 'SELECT testo FROM risposte.frasi WHERE id=?', args: [id] })).rows[0].testo;
+  const nuovaA = await testo(a);
+  await db.batch([
+    { sql: 'UPDATE risposte.frasi SET testo=? WHERE id=?', args: [vecchiaA, a] },
+    { sql: 'UPDATE risposte.frasi SET testo=? WHERE id=?', args: ['Scritta da me', b] },
+    { sql: 'UPDATE risposte.recensioni SET risposta=? WHERE id=?', args: [vecchiaA, (await riga(1)).id] },
+    `DELETE FROM risposte.impostazioni WHERE chiave='revisione_frasi'`,
+  ]);
+  await prepara(db);
+  assert.equal(await testo(a), nuovaA);
+  assert.equal(await testo(b), 'Scritta da me');
+  assert.equal((await riga(1)).risposta, nuovaA);
 });
